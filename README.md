@@ -1,2 +1,2 @@
 # mausamguard
-MausamGuard is a location-aware weather safety platform initially targeting Bhopal and nearby areas in Madhya Pradesh, India. The objective is to help people anticipate weather-related risks.
+Weather & Travel Safety Intelligence Platform for India — real-time weather, fog and cold risk analysis, and winter travel advisories.
