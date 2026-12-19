@@ -1,0 +1,88 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  MausamGuard — Serverless Weather & Travel Safety Intelligence API
+  using AWS Lambda (Python 3.12) and Amazon API Gateway HTTP API v2.
+
+Parameters:
+  CorsAllowOrigins:
+    Type: CommaDelimitedList
+    Default: "http://127.0.0.1:5500,http://localhost:5500,http://127.0.0.1:8000,http://localhost:8000"
+    Description: Comma-separated frontend origins allowed to call the API.
+
+Globals:
+  Function:
+    Runtime: python3.12
+    MemorySize: 256
+    Timeout: 15
+    Architectures:
+      - x86_64
+
+Resources:
+  MausamGuardHttpApi:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      Description: HTTP API v2 entry point for MausamGuard weather intelligence
+      CorsConfiguration:
+        AllowOrigins: !Ref CorsAllowOrigins
+        AllowMethods:
+          - GET
+          - OPTIONS
+        AllowHeaders:
+          - Accept
+          - Content-Type
+        MaxAge: 300
+
+  MausamGuardLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${AWS::StackName}-weather-api"
+      RetentionInDays: 7
+
+  MausamGuardWeatherFunction:
+    Type: AWS::Serverless::Function
+    Metadata:
+      BuildMethod: makefile
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-weather-api"
+      Description: Reuses backend/weather_service.py, backend/risk.py, and backend/conditions.py
+      CodeUri: .
+      Handler: lambda_function.lambda_handler
+      LoggingConfig:
+        LogGroup: !Ref MausamGuardLogGroup
+      Environment:
+        Variables:
+          MAUSAMGUARD_CORS_ORIGINS: !Join [",", !Ref CorsAllowOrigins]
+      Events:
+        HomeRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref MausamGuardHttpApi
+            Path: /
+            Method: GET
+        HealthRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref MausamGuardHttpApi
+            Path: /health
+            Method: GET
+        WeatherRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref MausamGuardHttpApi
+            Path: /weather
+            Method: GET
+
+Outputs:
+  ApiBaseUrl:
+    Description: Base URL of the deployed MausamGuard HTTP API v2 endpoint
+    Value: !Sub "https://${MausamGuardHttpApi}.execute-api.${AWS::Region}.amazonaws.com"
+  WeatherEndpoint:
+    Description: Sample weather endpoint URL
+    Value: !Sub "https://${MausamGuardHttpApi}.execute-api.${AWS::Region}.amazonaws.com/weather?city=Bhopal"
+  HealthEndpoint:
+    Description: Health check endpoint URL
+    Value: !Sub "https://${MausamGuardHttpApi}.execute-api.${AWS::Region}.amazonaws.com/health"
+  FunctionArn:
+    Description: ARN of the MausamGuard Lambda function
+    Value: !GetAtt MausamGuardWeatherFunction.Arn

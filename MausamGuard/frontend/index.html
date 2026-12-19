@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="MausamGuard — Weather & Travel Safety Intelligence for Indian winter conditions. Know the weather. Anticipate the risk. Travel safer.">
+    <meta name="theme-color" content="#070d18">
+    <title>MausamGuard — Weather &amp; Travel Safety Intelligence</title>
+
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+    <link rel="stylesheet" href="./css/atmosphere.css">
+    <link rel="stylesheet" href="./css/styles.css">
+
+    <script src="./js/vendor/chart.umd.min.js" defer></script>
+    <script src="./js/config.js" defer></script>
+    <script src="./js/weather-scene.js" defer></script>
+    <script src="./js/test-scenes.js" defer></script>
+    <script src="./js/charts.js" defer></script>
+    <script src="./js/app.js" defer></script>
+</head>
+<body>
+    <a class="skip-link" href="#mainContent">Skip to main content</a>
+
+    <!-- FULL-SCREEN DYNAMIC ATMOSPHERIC STAGE -->
+    <div class="weather-stage" id="weatherStage" data-scene="fallback" data-period="night" aria-hidden="true">
+        <div class="stage-backdrop" id="stageBackdropA"></div>
+        <div class="stage-backdrop" id="stageBackdropB"></div>
+        <div class="stage-tint"></div>
+        <div class="atmo-veil atmo-veil-far"></div>
+        <div class="atmo-veil atmo-veil-mid"></div>
+        <div class="atmo-veil atmo-veil-fog"></div>
+        <div class="stage-glow"></div>
+        <div class="stage-lightning"></div>
+        <div class="stage-rain-sheen"></div>
+        <canvas class="stage-canvas" id="weatherCanvas"></canvas>
+        <div class="stage-scrim"></div>
+    </div>
+
+    <div class="app-shell">
+        <!-- DEV-ONLY SIMULATED PREVIEW BANNER (hidden during normal live usage) -->
+        <div class="preview-banner" id="previewBanner" role="alert" hidden>
+            <div class="container preview-banner-inner">
+                <div class="preview-badge-group">
+                    <span class="preview-pill">SIMULATED TEST FIXTURE</span>
+                    <span class="preview-note">Visual testing mode — NOT live Open-Meteo weather.</span>
+                </div>
+                <div class="preview-controls">
+                    <div class="preview-switcher" id="previewSwitcher" aria-label="Switch preview scene"></div>
+                    <a class="preview-exit" href="./index.html">Exit Preview (Live Data)</a>
+                </div>
+            </div>
+        </div>
+
+        <!-- HEADER & NAVIGATION -->
+        <header class="site-header" id="top">
+            <div class="container header-inner">
+                <a class="brand" href="#overview" aria-label="MausamGuard home">
+                    <span class="brand-mark" aria-hidden="true">
+                        <svg viewBox="0 0 32 32" width="22" height="22" fill="none">
+                            <path d="M16 3L27 7.5V15.2C27 21.8 22.3 26.8 16 29C9.7 26.8 5 21.8 5 15.2V7.5L16 3Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+                            <path d="M10.5 16.5C12.2 14.8 14.3 14.8 16 16.5C17.7 18.2 19.8 18.2 21.5 16.5" stroke="#67e8f9" stroke-width="2" stroke-linecap="round"/>
+                            <path d="M10.5 12.2C12.2 10.7 14.3 10.7 16 12.2C17.7 13.7 19.8 13.7 21.5 12.2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" opacity="0.65"/>
+                        </svg>
+                    </span>
+                    <span class="brand-text">
+                        <span class="brand-name">MausamGuard</span>
+                        <span class="brand-tag">Travel Safety Intelligence</span>
+                    </span>
+                </a>
+
+                <nav class="desktop-nav" aria-label="Primary navigation">
+                    <a class="nav-link" href="#overview">Overview</a>
+                    <a class="nav-link" href="#intelligence">Risk Intel</a>
+                    <a class="nav-link" href="#forecast">24h Forecast</a>
+                    <a class="nav-link" href="#advisory">Advisory</a>
+                    <a class="nav-link" href="#travel-window">Travel Window</a>
+                </nav>
+
+                <div class="header-actions">
+                    <span class="api-pill" id="apiStatusPill" title="Live backend status">
+                        <span class="status-dot" aria-hidden="true"></span>
+                        <span id="apiStatusLabel">Connecting</span>
+                    </span>
+                    <button
+                        class="menu-toggle"
+                        id="menuToggle"
+                        type="button"
+                        aria-expanded="false"
+                        aria-controls="mobileNav"
+                        aria-label="Toggle navigation menu"
+                    >
+                        <svg class="icon-open" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                            <line x1="4" y1="7" x2="20" y2="7"/>
+                            <line x1="4" y1="12" x2="20" y2="12"/>
+                            <line x1="4" y1="17" x2="20" y2="17"/>
+                        </svg>
+                        <svg class="icon-close" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+                            <line x1="6" y1="6" x2="18" y2="18"/>
+                            <line x1="18" y1="6" x2="6" y2="18"/>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Mobile Drawer -->
+            <nav class="mobile-nav" id="mobileNav" aria-label="Mobile navigation" hidden>
+                <div class="container mobile-nav-inner">
+                    <a class="mobile-nav-link" href="#overview">Overview</a>
+                    <a class="mobile-nav-link" href="#intelligence">Risk Intelligence</a>
+                    <a class="mobile-nav-link" href="#forecast">24-Hour Forecast</a>
+                    <a class="mobile-nav-link" href="#advisory">Winter Travel Advisory</a>
+                    <a class="mobile-nav-link" href="#travel-window">Best Travel Window</a>
+                    <a class="mobile-nav-link" href="#methodology">Methodology &amp; Limits</a>
+                </div>
+            </nav>
+        </header>
+
+        <main id="mainContent">
+            <!-- COMPACT FLOATING SEARCH BAR -->
+            <section class="search-band" aria-label="City weather lookup">
+                <div class="container search-band-inner">
+                    <form id="searchForm" class="search-form" novalidate>
+                        <div class="input-wrap">
+                            <svg class="input-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <circle cx="11" cy="11" r="7"/>
+                                <line x1="20" y1="20" x2="16.2" y2="16.2"/>
+                            </svg>
+                            <label for="cityInput" class="sr-only">Indian city name</label>
+                            <input
+                                type="text"
+                                id="cityInput"
+                                name="city"
+                                placeholder="Search an Indian city (e.g. Bhopal, Delhi, Jaipur)"
+                                value="Bhopal"
+                                autocomplete="off"
+                                maxlength="100"
+                                required
+                            >
+                            <button
+                                type="button"
+                                class="clear-btn"
+                                id="clearCityBtn"
+                                aria-label="Clear city input"
+                                hidden
+                            >&times;</button>
+                        </div>
+                        <button type="submit" class="btn-primary" id="searchBtn">
+                            <span class="btn-spinner" aria-hidden="true"></span>
+                            <span class="btn-label">Analyze Weather</span>
+                        </button>
+                    </form>
+
+                    <div class="quick-cities" aria-label="Quick city selections">
+                        <span class="quick-label">Quick check:</span>
+                        <div id="quickCityList" class="chip-row"></div>
+                    </div>
+                </div>
+            </section>
+
+            <div class="container main-stack">
+                <!-- LIVE STATUS BAR -->
+                <div class="status-banner" id="statusBanner" role="status" aria-live="polite" hidden>
+                    <span class="status-banner-dot" aria-hidden="true"></span>
+                    <span id="statusMessage">Ready to check weather.</span>
+                </div>
+
+                <!-- LOADING SKELETON -->
+                <section class="skeleton-view" id="loadingView" aria-label="Loading weather intelligence" hidden>
+                    <div class="skeleton-hero-open">
+                        <div class="skeleton-line w-35 h-sm"></div>
+                        <div class="skeleton-line w-50 h-lg"></div>
+                        <div class="skeleton-line w-40 h-xl"></div>
+                    </div>
+                    <div class="bento-hero">
+                        <div class="card skeleton-card">
+                            <div class="skeleton-grid">
+                                <div class="skeleton-tile"></div>
+                                <div class="skeleton-tile"></div>
+                                <div class="skeleton-tile"></div>
+                                <div class="skeleton-tile"></div>
+                            </div>
+                        </div>
+                        <div class="card skeleton-card">
+                            <div class="skeleton-line w-50 h-sm"></div>
+                            <div class="skeleton-line w-75 h-lg"></div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- EMPTY / ERROR STATE (strictly replaces stale weather data) -->
+                <section class="card state-panel" id="statePanel" hidden>
+                    <div class="state-icon" id="stateIcon" aria-hidden="true">
+                        <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                            <circle cx="12" cy="12" r="9"/>
+                            <line x1="12" y1="8" x2="12" y2="12.5"/>
+                            <circle cx="12" cy="16" r="0.6" fill="currentColor"/>
+                        </svg>
+                    </div>
+                    <h2 id="stateTitle">Unable to load weather</h2>
+                    <p id="stateDescription">Please enter a valid Indian city name and try again.</p>
+                    <div class="state-actions">
+                        <button type="button" class="btn-primary" id="retryBtn">Try Again</button>
+                        <button type="button" class="btn-secondary" id="resetBhopalBtn">Load Bhopal</button>
+                    </div>
+                </section>
+
+                <!-- LIVE DASHBOARD CONTENT -->
+                <div class="dashboard" id="dashboard" hidden>
+                    <!-- 1. IMMERSIVE OPEN-SKY WEATHER HERO -->
+                    <section class="sky-hero" id="overview" aria-label="Current weather overview">
+                        <div class="sky-hero-main">
+                            <div class="sky-location-row">
+                                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M12 21s7-5.7 7-11.5a7 7 0 1 0-14 0C5 15.3 12 21 12 21z"/>
+                                    <circle cx="12" cy="9.5" r="2.5"/>
+                                </svg>
+                                <h1 id="cityName" class="sky-city">—</h1>
+                                <span class="sky-state-sep" aria-hidden="true">·</span>
+                                <span class="sky-region" id="locationMeta">India</span>
+                            </div>
+
+                            <div class="sky-condition-row">
+                                <span class="sky-condition" id="conditionLabel">—</span>
+                                <span class="period-pill" id="periodBadge" hidden>—</span>
+                            </div>
+
+                            <div class="sky-temp-block">
+                                <div class="sky-temp-primary">
+                                    <span id="temperature" class="sky-temp-value">—</span>
+                                    <span class="sky-temp-unit">°C</span>
+                                </div>
+                                <div class="sky-temp-meta">
+                                    <p class="sky-meta-line">Feels like <strong id="feelsLike">—</strong> · Low <strong id="minTemp">—</strong> · High <strong id="maxTemp">—</strong></p>
+                                    <p class="sky-updated" id="updatedAt">Updated: —</p>
+                                </div>
+                            </div>
+
+                            <p class="condition-basis" id="conditionBasis" hidden></p>
+                        </div>
+
+                        <div class="sky-hero-aside" aria-hidden="false">
+                            <div class="sky-emblem" id="weatherEmblem" aria-hidden="true"></div>
+                            <p class="sky-tagline">Know the weather. Anticipate the risk. Travel safer.</p>
+                        </div>
+                    </section>
+
+                    <!-- ATMOSPHERIC GLASS METRIC STRIP + RISK SNAPSHOT -->
+                    <section class="hero-glass-grid" aria-label="Atmospheric conditions and risk snapshot">
+                        <article class="card atmospheric-card">
+                            <div class="metrics-grid" role="list" aria-label="Current atmospheric metrics">
+                                <div class="metric-tile" role="listitem">
+                                    <span class="metric-label">Humidity</span>
+                                    <span class="metric-value" id="humidity">—</span>
+                                    <span class="metric-sub">Relative moisture</span>
+                                </div>
+                                <div class="metric-tile" role="listitem">
+                                    <span class="metric-label">Wind Speed</span>
+                                    <span class="metric-value" id="windSpeed">—</span>
+                                    <span class="metric-sub">At 10 m height</span>
+                                </div>
+                                <div class="metric-tile" role="listitem">
+                                    <span class="metric-label">Visibility</span>
+                                    <span class="metric-value" id="visibility">—</span>
+                                    <span class="metric-sub" id="visibilitySub">Horizontal range</span>
+                                </div>
+                                <div class="metric-tile" role="listitem">
+                                    <span class="metric-label">Dew Point</span>
+                                    <span class="metric-value" id="dewPoint">—</span>
+                                    <span class="metric-sub" id="dewSpreadSub">Spread: —</span>
+                                </div>
+                                <div class="metric-tile" role="listitem">
+                                    <span class="metric-label">Cloud Cover</span>
+                                    <span class="metric-value" id="cloudCover">—</span>
+                                    <span class="metric-sub">Total sky fraction</span>
+                                </div>
+                                <div class="metric-tile" role="listitem">
+                                    <span class="metric-label">Precipitation</span>
+                                    <span class="metric-value" id="precipitation">—</span>
+                                    <span class="metric-sub" id="precipitationSub">Preceding interval sum</span>
+                                </div>
+                            </div>
+                            <div class="data-note-bar" id="dataCompletenessNote" hidden></div>
+                        </article>
+
+                        <aside class="digest-column" aria-label="Current risk snapshot">
+                            <article class="card digest-card risk-surface" id="fogDigestCard" data-risk="unavailable">
+                                <div class="digest-top">
+                                    <div>
+                                        <p class="card-kicker">Current Fog Risk</p>
+                                        <h2 class="digest-heading" id="fogDigestLabel">UNAVAILABLE</h2>
+                                    </div>
+                                    <div class="gauge-wrap" aria-label="Fog risk score gauge">
+                                        <svg viewBox="0 0 120 76" class="score-gauge" width="118" height="74" aria-hidden="true">
+                                            <path class="gauge-track" d="M 14 64 A 46 46 0 0 1 106 64" fill="none" stroke-width="9" stroke-linecap="round"/>
+                                            <path class="gauge-fill" id="fogGaugeFill" d="M 14 64 A 46 46 0 0 1 106 64" fill="none" stroke-width="9" stroke-linecap="round" pathLength="100" stroke-dasharray="100" stroke-dashoffset="100"/>
+                                        </svg>
+                                        <div class="gauge-center">
+                                            <span class="gauge-score" id="fogGaugeScore">—</span>
+                                            <span class="gauge-max" id="fogGaugeMax">/ 10</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <p class="digest-reason" id="fogDigestReason">—</p>
+                                <a class="inline-jump" href="#intelligence">Inspect factor breakdown &rarr;</a>
+                            </article>
+
+                            <article class="card digest-card risk-surface" id="coldDigestCard" data-risk="unavailable">
+                                <div class="digest-top">
+                                    <div>
+                                        <p class="card-kicker">Daily Cold Risk</p>
+                                        <h2 class="digest-heading" id="coldDigestLabel">UNAVAILABLE</h2>
+                                    </div>
+                                    <span class="risk-badge" id="coldDigestBadge" data-risk="unavailable">—</span>
+                                </div>
+                                <p class="digest-reason" id="coldDigestReason">—</p>
+                                <div class="threshold-mini">
+                                    <span class="threshold-label">Min temp today:</span>
+                                    <strong id="coldDigestMinTemp">—</strong>
+                                </div>
+                            </article>
+                        </aside>
+                    </section>
+
+                    <!-- 2. WEATHER INTELLIGENCE (Detailed Explainability) -->
+                    <section class="section-block" id="intelligence" aria-labelledby="intelligenceHeading">
+                        <div class="section-head">
+                            <div>
+                                <p class="section-kicker">Weather Intelligence</p>
+                                <h2 class="section-title" id="intelligenceHeading">Risk Breakdown &amp; Explainability</h2>
+                            </div>
+                            <p class="section-desc">Heuristic estimates derived from transparent atmospheric thresholds — never black-box or fabricated warnings.</p>
+                        </div>
+
+                        <div class="intelligence-grid">
+                            <!-- Fog Risk Breakdown -->
+                            <article class="card risk-detail-card risk-surface" id="fogDetailCard" data-risk="unavailable">
+                                <div class="card-header">
+                                    <div>
+                                        <h3 class="card-title">Fog Risk Analysis</h3>
+                                        <p class="card-subtitle">Composite heuristic score (0–10)</p>
+                                    </div>
+                                    <span class="risk-badge" id="fogRiskBadge" data-risk="unavailable">UNAVAILABLE</span>
+                                </div>
+
+                                <div class="score-bar-section">
+                                    <div class="score-bar-meta">
+                                        <span>Estimated fog score</span>
+                                        <strong class="mono" id="fogScoreText">— / 10</strong>
+                                    </div>
+                                    <div class="score-track" role="progressbar" id="fogProgressBar" aria-valuemin="0" aria-valuemax="10" aria-valuenow="0" aria-label="Fog risk score">
+                                        <div class="score-fill" id="fogScoreBarFill"></div>
+                                        <span class="score-tick" style="left: 40%;" title="MODERATE threshold (4)"></span>
+                                        <span class="score-tick" style="left: 70%;" title="HIGH threshold (7)"></span>
+                                    </div>
+                                    <div class="score-scale">
+                                        <span>0 · Low</span>
+                                        <span>4 · Moderate</span>
+                                        <span>7 · High</span>
+                                        <span>10</span>
+                                    </div>
+                                </div>
+
+                                <div class="factor-list" id="fogFactorList" aria-label="Fog risk factor breakdown"></div>
+
+                                <p class="detail-summary" id="fogDetailReason">—</p>
+                            </article>
+
+                            <!-- Cold Risk Breakdown -->
+                            <article class="card risk-detail-card risk-surface" id="coldDetailCard" data-risk="unavailable">
+                                <div class="card-header">
+                                    <div>
+                                        <h3 class="card-title">Cold Risk Analysis</h3>
+                                        <p class="card-subtitle">Based on forecast daily minimum temperature</p>
+                                    </div>
+                                    <span class="risk-badge" id="coldRiskBadge" data-risk="unavailable">UNAVAILABLE</span>
+                                </div>
+
+                                <div class="cold-ruler-card">
+                                    <div class="cold-ruler-header">
+                                        <span>Forecast minimum</span>
+                                        <strong class="mono" id="coldMinTempValue">—</strong>
+                                    </div>
+                                    <div class="cold-ruler" aria-hidden="true">
+                                        <div class="ruler-zone zone-high"><span>&lt; 5°C<br>HIGH</span></div>
+                                        <div class="ruler-zone zone-moderate"><span>5–10°C<br>MODERATE</span></div>
+                                        <div class="ruler-zone zone-low"><span>&gt; 10°C<br>LOW</span></div>
+                                        <div class="ruler-marker" id="coldRulerMarker" hidden></div>
+                                    </div>
+                                </div>
+
+                                <div class="cold-context-grid">
+                                    <div class="mini-stat">
+                                        <span class="mini-label">Current temp</span>
+                                        <strong class="mono" id="coldCurrentTemp">—</strong>
+                                    </div>
+                                    <div class="mini-stat">
+                                        <span class="mini-label">Feels like</span>
+                                        <strong class="mono" id="coldFeelsLike">—</strong>
+                                    </div>
+                                    <div class="mini-stat">
+                                        <span class="mini-label">Daily high</span>
+                                        <strong class="mono" id="coldMaxTemp">—</strong>
+                                    </div>
+                                </div>
+
+                                <div class="cold-tier-list" id="coldTierList" aria-label="Cold risk threshold tiers">
+                                    <div class="tier-row" data-tier="high">
+                                        <span class="tier-badge tier-high">HIGH</span>
+                                        <span class="tier-range mono">&lt; 5.0°C</span>
+                                        <span class="tier-note">Sharp cold-wave style exposure; layered protection advised</span>
+                                    </div>
+                                    <div class="tier-row" data-tier="moderate">
+                                        <span class="tier-badge tier-moderate">MODERATE</span>
+                                        <span class="tier-range mono">5.0 – 10.0°C</span>
+                                        <span class="tier-note">Cool winter morning/night conditions; warm outerwear advised</span>
+                                    </div>
+                                    <div class="tier-row" data-tier="low">
+                                        <span class="tier-badge tier-low">LOW</span>
+                                        <span class="tier-range mono">&gt; 10.0°C</span>
+                                        <span class="tier-note">No significant cold risk triggered by this threshold rule</span>
+                                    </div>
+                                </div>
+
+                                <p class="detail-summary" id="coldDetailReason">—</p>
+                                <p class="rule-footnote" id="coldThresholdContext">Rule thresholds: &lt;5°C HIGH, 5–10°C MODERATE, &gt;10°C LOW.</p>
+                            </article>
+                        </div>
+                    </section>
+
+                    <!-- 3. HOURLY FORECAST & INTERACTIVE CHART -->
+                    <section class="section-block" id="forecast" aria-labelledby="forecastHeading">
+                        <div class="section-head section-head-row">
+                            <div>
+                                <p class="section-kicker">24-Hour Outlook</p>
+                                <h2 class="section-title" id="forecastHeading">Hourly Forecast &amp; Trends</h2>
+                            </div>
+
+                            <div class="segmented-tabs" role="tablist" aria-label="Chart metric view">
+                                <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-chart-mode="temp">Temp &amp; Dew</button>
+                                <button type="button" class="tab-btn" role="tab" aria-selected="false" data-chart-mode="visibility">Visibility</button>
+                                <button type="button" class="tab-btn" role="tab" aria-selected="false" data-chart-mode="fog">Fog Score</button>
+                            </div>
+                        </div>
+
+                        <article class="card chart-card">
+                            <div class="chart-meta-row">
+                                <p class="chart-caption" id="chartCaption">Temperature vs. dew point (°C) — narrower gaps indicate higher condensation and fog potential.</p>
+                                <div class="chart-legend-note" id="chartLegendNote"></div>
+                            </div>
+
+                            <div class="chart-canvas-wrap">
+                                <canvas id="hourlyChart" aria-label="24-hour interactive weather forecast chart"></canvas>
+                                <div class="chart-fallback" id="chartFallback" hidden>
+                                    Interactive chart unavailable right now. Browse the hourly timeline below for complete 24-hour data.
+                                </div>
+                            </div>
+                        </article>
+
+                        <div class="timeline-header">
+                            <h3 class="timeline-title">Hourly Timeline <span class="timeline-count" id="hourlyCount"></span></h3>
+                            <p class="timeline-hint">Scroll horizontally to inspect all forecast hours (IST)</p>
+                        </div>
+
+                        <div class="hourly-strip" id="hourlyTimeline" aria-label="Hourly forecast timeline cards"></div>
+                    </section>
+
+                    <!-- 4. WINTER TRAVEL ADVISORY & 5. BEST TRAVEL WINDOW -->
+                    <section class="section-block" id="advisory-section" aria-label="Travel guidance">
+                        <div class="advisory-split">
+                            <!-- Winter Travel Advisory -->
+                            <article class="card advisory-card" id="advisory">
+                                <div class="section-head compact">
+                                    <p class="section-kicker">Actionable Guidance</p>
+                                    <h2 class="section-title">Winter Travel Advisory</h2>
+                                    <p class="section-desc">Practical precautions triggered strictly by current weather readings and transparent rules.</p>
+                                </div>
+
+                                <div class="advisory-list" id="advisoryList"></div>
+                                <p class="panel-disclaimer" id="advisoryDisclaimer"></p>
+                            </article>
+
+                            <!-- Best Travel Window -->
+                            <article class="card window-card" id="travel-window">
+                                <div class="section-head compact">
+                                    <p class="section-kicker">Forecast Timing</p>
+                                    <h2 class="section-title">Best Estimated Travel Window</h2>
+                                    <p class="section-desc">Identifies the longest contiguous lower fog-risk stretch in the next 24 forecast hours.</p>
+                                </div>
+
+                                <div class="window-hero" id="windowHero">
+                                    <div class="window-time-row">
+                                        <div>
+                                            <span class="window-label">Suggested lower-risk window (IST)</span>
+                                            <p class="window-range mono" id="windowRange">—</p>
+                                        </div>
+                                        <span class="risk-badge" id="windowRiskBadge" data-risk="unavailable">—</span>
+                                    </div>
+
+                                    <div class="window-stats">
+                                        <div class="mini-stat">
+                                            <span class="mini-label">Duration</span>
+                                            <strong class="mono" id="windowDuration">—</strong>
+                                        </div>
+                                        <div class="mini-stat">
+                                            <span class="mini-label">Avg fog score</span>
+                                            <strong class="mono" id="windowAvgScore">—</strong>
+                                        </div>
+                                        <div class="mini-stat">
+                                            <span class="mini-label">Avg visibility</span>
+                                            <strong class="mono" id="windowAvgVis">—</strong>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="risk-ribbon-wrap">
+                                    <div class="risk-ribbon-head">
+                                        <span>24-hour estimated fog-risk ribbon</span>
+                                        <span class="ribbon-key">
+                                            <span class="key-dot key-low"></span>Low
+                                            <span class="key-dot key-mod"></span>Mod
+                                            <span class="key-dot key-high"></span>High
+                                        </span>
+                                    </div>
+                                    <div class="risk-ribbon" id="riskRibbon" role="img" aria-label="24-hour fog risk ribbon"></div>
+                                    <div class="ribbon-axis" id="ribbonAxis"></div>
+                                </div>
+
+                                <p class="window-note" id="windowNote">—</p>
+                                <p class="panel-disclaimer" id="windowDisclaimer"></p>
+                            </article>
+                        </div>
+                    </section>
+
+                    <!-- METHODOLOGY NOTE -->
+                    <section class="card methodology-card" id="methodology" aria-labelledby="methodologyHeading">
+                        <div>
+                            <p class="section-kicker">Transparency &amp; Limitations</p>
+                            <h2 class="methodology-title" id="methodologyHeading">How MausamGuard calculates risk</h2>
+                        </div>
+                        <p class="methodology-body">
+                            Fog risk combines four forecast signals — dew-point spread (0–3 pts), relative humidity (0–2 pts),
+                            wind speed (0–2 pts), and visibility (0–3 pts) — into a 0–10 heuristic score (0–3 LOW, 4–6 MODERATE, 7–10 HIGH).
+                            Cold risk evaluates forecast daily minimum temperature (&lt;5°C HIGH, 5–10°C MODERATE, &gt;10°C LOW).
+                            Atmospheric scenes follow Open-Meteo WMO weather codes and day/night indicators directly; missing variables
+                            are never replaced with fabricated values.
+                        </p>
+                    </section>
+                </div>
+            </div>
+        </main>
+
+        <!-- FOOTER -->
+        <footer class="site-footer">
+            <div class="container footer-inner">
+                <div class="footer-brand">
+                    <span class="brand-name">MausamGuard</span>
+                    <p>Weather &amp; Travel Safety Intelligence — focused on Indian winter fog, visibility, and cold conditions.</p>
+                    <p class="footer-meta" id="footerSourceMeta">Data source: Open-Meteo · Timezone: Asia/Kolkata</p>
+                </div>
+
+                <div class="footer-links">
+                    <h3>Attribution &amp; Safety</h3>
+                    <p>
+                        Weather and geocoding data provided by
+                        <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a>.
+                    </p>
+                    <p>
+                        Risk scores, travel advisories, and travel windows are heuristic estimates for informational planning only —
+                        <strong>not</strong> official IMD weather warnings, certified forecasts, or guarantees of safe travel.
+                    </p>
+                </div>
+            </div>
+            <div class="container footer-bottom">
+                <span>Know the weather. Anticipate the risk. Travel safer.</span>
+                <span class="footer-endpoint mono" id="footerEndpoint">API: Local</span>
+            </div>
+        </footer>
+    </div>
+</body>
+</html>
