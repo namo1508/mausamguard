@@ -6,7 +6,11 @@ handler (aws/lambda_function.py).
 
 from __future__ import annotations
 
+from collections import OrderedDict
+import copy
 import logging
+import threading
+import time
 from typing import Any
 
 import requests
@@ -35,8 +39,86 @@ GEOCODING_URL = "https://geocoding-api.open-meteo.com/v1/search"
 FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
 REQUEST_TIMEOUT_SECONDS = 8
 MAX_CITY_LENGTH = 100
+CACHE_TTL_SECONDS = 600
+MAX_CACHE_ENTRIES = 256
 
 _DEFAULT_SESSION = requests.Session()
+_CACHE_LOCK = threading.Lock()
+_WEATHER_CACHE: OrderedDict[str, tuple[float, dict[str, Any]]] = OrderedDict()
+_INFLIGHT_LOCKS: dict[str, list[Any]] = {}  # key -> [threading.Lock(), refcount]
+
+
+def clear_weather_cache() -> None:
+    """Clear all cached weather reports (intended for tests and maintenance)."""
+    with _CACHE_LOCK:
+        _WEATHER_CACHE.clear()
+
+
+def _get_cached_report(cache_key: str) -> dict[str, Any] | None:
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        entry = _WEATHER_CACHE.get(cache_key)
+        if entry is None:
+            return None
+        expires_at, report = entry
+        if now >= expires_at:
+            _WEATHER_CACHE.pop(cache_key, None)
+            return None
+        _WEATHER_CACHE.move_to_end(cache_key)
+        return copy.deepcopy(report)
+
+
+def _is_cacheable_report(report: dict[str, Any]) -> bool:
+    if not isinstance(report, dict):
+        return False
+    if not report.get("city"):
+        return False
+    if report.get("weather_updated_at") is None:
+        return False
+    if report.get("fog_data_complete") is not True:
+        return False
+    if report.get("cold_risk") == "UNAVAILABLE":
+        return False
+    hourly = report.get("hourly_forecast")
+    if not isinstance(hourly, list) or not hourly:
+        return False
+    return all(
+        isinstance(item, dict) and item.get("fog_data_complete") is True
+        for item in hourly
+    )
+
+
+def _store_cached_report(cache_key: str, report: dict[str, Any]) -> None:
+    if not _is_cacheable_report(report):
+        return
+    expires_at = time.monotonic() + CACHE_TTL_SECONDS
+    with _CACHE_LOCK:
+        _WEATHER_CACHE[cache_key] = (expires_at, copy.deepcopy(report))
+        _WEATHER_CACHE.move_to_end(cache_key)
+        while len(_WEATHER_CACHE) > MAX_CACHE_ENTRIES:
+            _WEATHER_CACHE.popitem(last=False)
+
+
+def _acquire_inflight_lock(cache_key: str) -> threading.Lock:
+    with _CACHE_LOCK:
+        entry = _INFLIGHT_LOCKS.get(cache_key)
+        if entry is None:
+            entry = [threading.Lock(), 0]
+            _INFLIGHT_LOCKS[cache_key] = entry
+        entry[1] += 1
+        lock: threading.Lock = entry[0]
+    lock.acquire()
+    return lock
+
+
+def _release_inflight_lock(cache_key: str, lock: threading.Lock) -> None:
+    lock.release()
+    with _CACHE_LOCK:
+        entry = _INFLIGHT_LOCKS.get(cache_key)
+        if entry is not None:
+            entry[1] -= 1
+            if entry[1] <= 0:
+                _INFLIGHT_LOCKS.pop(cache_key, None)
 
 
 class WeatherServiceError(Exception):
@@ -178,10 +260,46 @@ def fetch_weather_report(
     city: str | None = "Bhopal",
     session: requests.Session | None = None,
     timeout: float = REQUEST_TIMEOUT_SECONDS,
+    use_cache: bool | None = None,
 ) -> dict[str, Any]:
-    """Fetch Open-Meteo weather data and compute MausamGuard risk intelligence."""
+    """Fetch Open-Meteo weather data and compute MausamGuard risk intelligence.
+
+    Successful, complete reports are cached in memory by normalized city name
+    for CACHE_TTL_SECONDS (10 minutes). Concurrent requests for the same city
+    are coalesced via a per-city lock so only one upstream fetch runs.
+    """
     cleaned_city = _validate_city_name(city)
     http = session if session is not None else _DEFAULT_SESSION
+    cache_enabled = (session is None) if use_cache is None else use_cache
+    cache_key = cleaned_city.casefold()
+
+    if not cache_enabled:
+        return _fetch_uncached_report(cleaned_city, http, timeout)
+
+    cached = _get_cached_report(cache_key)
+    if cached is not None:
+        logger.debug("Weather cache hit city=%s", cache_key)
+        return cached
+
+    inflight_lock = _acquire_inflight_lock(cache_key)
+    try:
+        cached = _get_cached_report(cache_key)
+        if cached is not None:
+            logger.debug("Weather cache hit after wait city=%s", cache_key)
+            return cached
+
+        report = _fetch_uncached_report(cleaned_city, http, timeout)
+        _store_cached_report(cache_key, report)
+        return copy.deepcopy(report)
+    finally:
+        _release_inflight_lock(cache_key, inflight_lock)
+
+
+def _fetch_uncached_report(
+    cleaned_city: str,
+    http: requests.Session,
+    timeout: float,
+) -> dict[str, Any]:
 
     location = _resolve_indian_city(cleaned_city, http, timeout)
     latitude = location["latitude"]
