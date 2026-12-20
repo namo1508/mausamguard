@@ -9,6 +9,7 @@ build-MausamGuardWeatherFunction:
 	cp aws/lambda_function.py "$(ARTIFACTS_DIR)/lambda_function.py"
 	touch "$(ARTIFACTS_DIR)/backend/__init__.py"
 	cp backend/weather_service.py "$(ARTIFACTS_DIR)/backend/weather_service.py"
+	cp backend/met_norway.py "$(ARTIFACTS_DIR)/backend/met_norway.py"
 	cp backend/risk.py "$(ARTIFACTS_DIR)/backend/risk.py"
 	cp backend/conditions.py "$(ARTIFACTS_DIR)/backend/conditions.py"
 	python3 -m pip install \
