@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 try:
     from .conditions import classify_weather_condition
+    from .met_norway import fetch_met_norway_report
     from .risk import (
         build_travel_advisory,
         calculate_cold_risk,
@@ -27,6 +28,7 @@ try:
     )
 except ImportError:  # pragma: no cover - direct script / Lambda module layout
     from conditions import classify_weather_condition
+    from met_norway import fetch_met_norway_report
     from risk import (
         build_travel_advisory,
         calculate_cold_risk,
@@ -305,44 +307,60 @@ def _fetch_uncached_report(
     latitude = location["latitude"]
     longitude = location["longitude"]
 
-    data = _fetch_json(
-        FORECAST_URL,
-        params={
-            "latitude": latitude,
-            "longitude": longitude,
-            "current": (
-                "temperature_2m,"
-                "relative_humidity_2m,"
-                "apparent_temperature,"
-                "wind_speed_10m,"
-                "dew_point_2m,"
-                "visibility,"
-                "weather_code,"
-                "is_day,"
-                "cloud_cover,"
-                "precipitation,"
-                "rain,"
-                "showers,"
-                "snowfall"
-            ),
-            "daily": "temperature_2m_min,temperature_2m_max",
-            "hourly": (
-                "temperature_2m,"
-                "relative_humidity_2m,"
-                "dew_point_2m,"
-                "visibility,"
-                "wind_speed_10m,"
-                "weather_code,"
-                "is_day,"
-                "cloud_cover,"
-                "precipitation"
-            ),
-            "forecast_hours": 24,
-            "timezone": "Asia/Kolkata",
-        },
-        session=http,
-        timeout=timeout,
-    )
+    try:
+        data = _fetch_json(
+            FORECAST_URL,
+            params={
+                "latitude": latitude,
+                "longitude": longitude,
+                "current": (
+                    "temperature_2m,"
+                    "relative_humidity_2m,"
+                    "apparent_temperature,"
+                    "wind_speed_10m,"
+                    "dew_point_2m,"
+                    "visibility,"
+                    "weather_code,"
+                    "is_day,"
+                    "cloud_cover,"
+                    "precipitation,"
+                    "rain,"
+                    "showers,"
+                    "snowfall"
+                ),
+                "daily": "temperature_2m_min,temperature_2m_max",
+                "hourly": (
+                    "temperature_2m,"
+                    "relative_humidity_2m,"
+                    "dew_point_2m,"
+                    "visibility,"
+                    "wind_speed_10m,"
+                    "weather_code,"
+                    "is_day,"
+                    "cloud_cover,"
+                    "precipitation"
+                ),
+                "forecast_hours": 24,
+                "timezone": "Asia/Kolkata",
+            },
+            session=http,
+            timeout=timeout,
+        )
+    except UpstreamWeatherError as primary_exc:
+        logger.warning(
+            "Primary Open-Meteo forecast failed for city=%s (%s); trying MET Norway fallback.",
+            cleaned_city,
+            primary_exc.detail,
+        )
+        try:
+            return fetch_met_norway_report(location, http, timeout)
+        except Exception as fallback_exc:
+            logger.warning(
+                "MET Norway fallback failed for city=%s error=%s",
+                cleaned_city,
+                type(fallback_exc).__name__,
+            )
+            raise primary_exc from fallback_exc
 
     current = data.get("current")
     if not isinstance(current, dict):
