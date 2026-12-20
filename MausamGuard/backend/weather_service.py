@@ -501,6 +501,8 @@ def _fetch_uncached_report(
         "travel_advisory": travel_advisory,
         "best_travel_window": best_travel_window,
         "data_source": "Open-Meteo",
+        "visibility_source": "Open-Meteo" if visibility is not None else None,
+        "dew_point_status": "forecast" if dew_point is not None else "unavailable",
         "timezone": "Asia/Kolkata",
         # Additive meteorological condition & precipitation metadata
         "weather_code": current_condition["weather_code"],

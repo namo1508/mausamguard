@@ -419,25 +419,44 @@
         el.visibility.textContent = fmtVisibilityKm(data.visibility);
 
         if (isFiniteNumber(data.visibility)) {
-            if (data.visibility < 1000) el.visibilitySub.textContent = "Very low visibility";
-            else if (data.visibility < 2000) el.visibilitySub.textContent = "Reduced visibility";
-            else el.visibilitySub.textContent = "Clear horizontal range";
+            let visText;
+            if (data.visibility < 1000) visText = "Very low visibility";
+            else if (data.visibility < 2000) visText = "Reduced visibility";
+            else visText = "Clear horizontal range";
+            if (data.visibility_source && data.visibility_source !== "Open-Meteo") {
+                const isMetar = data.visibility_source.startsWith("NOAA METAR");
+                visText = isMetar
+                    ? `${visText} · Airport proxy: ${data.visibility_source}`
+                    : `${visText} · ${data.visibility_source}`;
+            }
+            el.visibilitySub.textContent = visText;
         } else {
             el.visibilitySub.textContent = "Data unavailable";
         }
 
         el.dewPoint.textContent = fmtTemp(data.dew_point);
-        el.dewSpreadSub.textContent = isFiniteNumber(data.dew_point_spread)
-            ? `Spread: ${data.dew_point_spread.toFixed(1)}°C`
-            : "Spread: N/A";
+        if (isFiniteNumber(data.dew_point_spread)) {
+            const isMetNorway =
+                typeof data.data_source === "string" && data.data_source.includes("MET Norway");
+            let dewTag = "";
+            if (data.dew_point_status === "derived") {
+                dewTag = " (derived)";
+            } else if (data.dew_point_status === "forecast" && isMetNorway) {
+                dewTag = " · MET Norway forecast";
+            }
+            el.dewSpreadSub.textContent = `Spread: ${data.dew_point_spread.toFixed(1)}°C${dewTag}`;
+        } else {
+            el.dewSpreadSub.textContent = "Spread: N/A";
+        }
 
         el.cloudCover.textContent = fmtCloudCover(data.cloud_cover);
         el.precipitation.textContent = fmtPrecipitation(data.precipitation, data.precipitation_unit);
         el.precipitationSub.textContent = fmtIntervalLabel(data.precipitation_interval_seconds);
 
         if (data.fog_data_complete === false && Array.isArray(data.fog_missing_factors) && data.fog_missing_factors.length > 0) {
+            const sourceName = data.data_source || "the weather provider";
             el.dataCompletenessNote.textContent =
-                `Partial atmospheric data from Open-Meteo (${data.fog_missing_factors.join(", ")} unavailable). ` +
+                `Partial atmospheric data from ${sourceName} (${data.fog_missing_factors.join(", ")} unavailable). ` +
                 "Risk estimates use only available readings — no placeholder values are fabricated.";
             el.dataCompletenessNote.hidden = false;
         } else {
