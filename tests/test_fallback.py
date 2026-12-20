@@ -16,6 +16,7 @@ if str(ROOT) not in sys.path:
 from backend import weather_service as ws
 from backend.met_norway import (
     AVIATION_METAR_URL,
+    AVIATION_TAF_URL,
     MET_NORWAY_URL,
     _parse_metar_visibility_m,
     fetch_metar_visibility,
@@ -202,6 +203,8 @@ def test_primary_429_restores_current_fog_risk_via_met_norway_complete_and_metar
             return _FakeResponse(_met_norway_complete_payload())
         if AVIATION_METAR_URL in url:
             return _FakeResponse([_metar_station()])
+        if AVIATION_TAF_URL in url:
+            return _FakeResponse([], status_code=204, text="")
         raise AssertionError(f"Unexpected URL: {url}")
 
     session = _RoutingSession(handler)
@@ -273,6 +276,8 @@ def test_missing_dew_point_keeps_fog_risk_unavailable_even_with_metar_visibility
             return _FakeResponse(_met_norway_complete_payload(include_dew_point=False))
         if AVIATION_METAR_URL in url:
             return _FakeResponse([_metar_station()])
+        if AVIATION_TAF_URL in url:
+            return _FakeResponse([], status_code=204, text="")
         raise AssertionError(f"Unexpected URL: {url}")
 
     session = _RoutingSession(handler)
@@ -297,6 +302,8 @@ def test_metar_observed_haze_sets_conservative_haze_scene():
             return _FakeResponse(_met_norway_complete_payload(temp_first=24.0, humidity_first=40.0, wind_ms_first=3.0, dew_first=10.0))
         if AVIATION_METAR_URL in url:
             return _FakeResponse([_metar_station(raw_ob="METAR VABP 201100Z 32006KT 4000 HZ NSC 24/10 Q1018", visib=2.49, wx="HZ")])
+        if AVIATION_TAF_URL in url:
+            return _FakeResponse([], status_code=204, text="")
         raise AssertionError(f"Unexpected URL: {url}")
 
     session = _RoutingSession(handler)

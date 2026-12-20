@@ -73,6 +73,9 @@ def _get_cached_report(cache_key: str) -> dict[str, Any] | None:
 def _is_cacheable_report(report: dict[str, Any]) -> bool:
     if not isinstance(report, dict):
         return False
+    # Never store fallback provider responses in the strict 10-minute Open-Meteo cache.
+    if report.get("data_source") != "Open-Meteo":
+        return False
     if not report.get("city"):
         return False
     if report.get("weather_updated_at") is None:
@@ -502,6 +505,7 @@ def _fetch_uncached_report(
         "best_travel_window": best_travel_window,
         "data_source": "Open-Meteo",
         "visibility_source": "Open-Meteo" if visibility is not None else None,
+        "hourly_visibility_source": "Open-Meteo" if hourly_forecast else None,
         "dew_point_status": "forecast" if dew_point is not None else "unavailable",
         "timezone": "Asia/Kolkata",
         # Additive meteorological condition & precipitation metadata

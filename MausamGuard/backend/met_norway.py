@@ -49,14 +49,19 @@ except ImportError:  # pragma: no cover - direct script / Lambda module layout
 MET_NORWAY_URL = "https://api.met.no/weatherapi/locationforecast/2.0/complete"
 MET_NORWAY_USER_AGENT = "MausamGuard/1.1 (https://github.com/namo1508/mausamguard)"
 AVIATION_METAR_URL = "https://aviationweather.gov/api/data/metar"
+AVIATION_TAF_URL = "https://aviationweather.gov/api/data/taf"
 METAR_BBOX_HALF_DEG = 0.6
 METAR_MAX_DISTANCE_KM = 60.0
 METAR_MAX_AGE_SECONDS = 3 * 3600
 METERS_PER_STATUTE_MILE = 1609.344
+MIN_TAF_WINDOW_HOURS = 3
 
 IST_TZ = timezone(timedelta(hours=5, minutes=30))
 DATA_SOURCE_MET_ONLY = "MET Norway (fallback)"
 DATA_SOURCE_MET_AND_METAR = "MET Norway + NOAA METAR (fallback)"
+DATA_SOURCE_MET_METAR_TAF = "MET Norway + NOAA METAR/TAF (fallback)"
+
+_PREVAILING_TAF_CHANGES = {"", "FM", "BECMG"}
 
 logger = logging.getLogger(__name__)
 
@@ -389,6 +394,30 @@ def _extract_symbol_and_precip(entry_data: dict[str, Any]) -> tuple[str | None, 
     return None, None, None
 
 
+def _get_with_single_retry(
+    url: str,
+    params: dict[str, Any],
+    headers: dict[str, str],
+    timeout: float,
+    session: requests.Session,
+    label: str,
+) -> requests.Response:
+    """GET with at most one bounded fresh-connection retry on ConnectionError."""
+    try:
+        return session.get(url, params=params, headers=headers, timeout=timeout)
+    except requests.ConnectionError as exc:
+        logger.warning(
+            "%s connection error (%s); retrying once with a fresh connection.",
+            label,
+            type(exc).__name__,
+        )
+        retry_headers = {**headers, "Connection": "close"}
+        if not isinstance(session, requests.Session):
+            return session.get(url, params=params, headers=retry_headers, timeout=timeout)
+        with requests.Session() as fresh_session:
+            return fresh_session.get(url, params=params, headers=retry_headers, timeout=timeout)
+
+
 def _fetch_met_norway_response(
     params: dict[str, Any],
     headers: dict[str, str],
@@ -396,19 +425,136 @@ def _fetch_met_norway_response(
     session: requests.Session,
 ) -> requests.Response:
     """Fetch MET Norway response with one bounded fresh-connection retry on ConnectionError."""
+    return _get_with_single_retry(MET_NORWAY_URL, params, headers, timeout, session, "MET Norway")
+
+
+def _parse_taf_visibility_m(segment: dict[str, Any]) -> float | None:
+    """Convert TAF segment visibility (statute miles or unlimited token) to metres."""
+    visib = segment.get("visib")
+    if isinstance(visib, str):
+        cleaned = visib.strip().upper()
+        if cleaned in {"10+", "P6SM", "6+", "CAVOK"}:
+            return 10000.0
+        visib_num = _as_finite_number(cleaned.rstrip("+"))
+    else:
+        visib_num = _as_finite_number(visib)
+
+    if visib_num is None or visib_num < 0:
+        return None
+    if visib_num >= 6.0 and isinstance(visib, str) and visib.strip().endswith("+"):
+        return 10000.0
+    return round(visib_num * METERS_PER_STATUTE_MILE, 0)
+
+
+def _is_prevailing_taf_segment(segment: dict[str, Any]) -> bool:
+    """Return True only for base, FM, and BECMG prevailing forecast segments."""
+    if segment.get("probability") is not None:
+        return False
+    fcst_change = segment.get("fcstChange")
+    if fcst_change is None:
+        return True
+    if not isinstance(fcst_change, str):
+        return False
+    return fcst_change.strip().upper() in _PREVAILING_TAF_CHANGES
+
+
+def fetch_taf_forecast(
+    station_id: str,
+    session: requests.Session,
+    timeout: float,
+) -> dict[str, Any] | None:
+    """Fetch official NOAA AviationWeather TAF for the matched Indian airport ICAO."""
+    if not isinstance(station_id, str) or not station_id.strip():
+        return None
+    icao = station_id.strip().upper()
+
     try:
-        return session.get(MET_NORWAY_URL, params=params, headers=headers, timeout=timeout)
-    except requests.ConnectionError as exc:
-        logger.warning(
-            "MET Norway connection error (%s); retrying once with a fresh connection.",
-            type(exc).__name__,
+        response = _get_with_single_retry(
+            AVIATION_TAF_URL,
+            params={"ids": icao, "format": "json"},
+            headers={"User-Agent": MET_NORWAY_USER_AGENT},
+            timeout=timeout,
+            session=session,
+            label="NOAA TAF",
         )
-        retry_headers = {**headers, "Connection": "close"}
-        if not isinstance(session, requests.Session):
-            # Keep injected test doubles completely isolated from the network.
-            return session.get(MET_NORWAY_URL, params=params, headers=retry_headers, timeout=timeout)
-        with requests.Session() as fresh_session:
-            return fresh_session.get(MET_NORWAY_URL, params=params, headers=retry_headers, timeout=timeout)
+        if response.status_code == 204 or not (response.text or "").strip():
+            return None
+        response.raise_for_status()
+        payload = response.json()
+    except (requests.RequestException, ValueError) as exc:
+        logger.warning("NOAA TAF fetch failed station=%s error=%s", icao, type(exc).__name__)
+        return None
+
+    if not isinstance(payload, list) or not payload:
+        return None
+    doc = payload[0]
+    if not isinstance(doc, dict) or not isinstance(doc.get("fcsts"), list) or not doc["fcsts"]:
+        return None
+    return doc
+
+
+def match_taf_visibility_m(hour_epoch: float | None, taf_doc: dict[str, Any] | None) -> float | None:
+    """Match an hourly UTC epoch strictly to a prevailing TAF segment within validity.
+
+    Excludes TEMPO, PROB30, PROB40, and any probabilistic segments.
+    Never extrapolates before validTimeFrom or at/after validTimeTo.
+    """
+    if hour_epoch is None or not isinstance(taf_doc, dict):
+        return None
+
+    valid_from = _as_finite_number(taf_doc.get("validTimeFrom"))
+    valid_to = _as_finite_number(taf_doc.get("validTimeTo"))
+    if valid_from is not None and hour_epoch < valid_from:
+        return None
+    if valid_to is not None and hour_epoch >= valid_to:
+        return None
+
+    fcsts = taf_doc.get("fcsts")
+    if not isinstance(fcsts, list):
+        return None
+
+    best_match: tuple[float, float] | None = None  # (timeFrom, visibility_m)
+    for seg in fcsts:
+        if not isinstance(seg, dict) or not _is_prevailing_taf_segment(seg):
+            continue
+        seg_from = _as_finite_number(seg.get("timeFrom"))
+        seg_to = _as_finite_number(seg.get("timeTo"))
+        if seg_from is None or seg_to is None:
+            continue
+        if not (seg_from <= hour_epoch < seg_to):
+            continue
+        vis_m = _parse_taf_visibility_m(seg)
+        if vis_m is None:
+            continue
+        if best_match is None or seg_from >= best_match[0]:
+            best_match = (seg_from, vis_m)
+
+    return best_match[1] if best_match is not None else None
+
+
+def _utc_iso_to_epoch(utc_iso: Any) -> float | None:
+    if not isinstance(utc_iso, str) or not utc_iso:
+        return None
+    try:
+        dt = datetime.fromisoformat(utc_iso.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp()
+    except ValueError:
+        return None
+
+
+def _longest_contiguous_supported(hourly_forecast: list[dict[str, Any]]) -> int:
+    best = 0
+    current = 0
+    for item in hourly_forecast:
+        if item.get("fog_score") is not None and item.get("fog_risk") != "UNAVAILABLE":
+            current += 1
+            if current > best:
+                best = current
+        else:
+            current = 0
+    return best
 
 
 def fetch_met_norway_report(
@@ -442,6 +588,23 @@ def fetch_met_norway_report(
     if not selected:
         raise ValueError("MET Norway timeseries contains no valid entries")
 
+    # Fetch real airport visibility from NOAA AviationWeather.gov METAR first
+    # (also gives us the nearest verified Indian airport ICAO for TAF reuse).
+    metar_obs = fetch_metar_visibility(location, session, timeout) if include_metar else None
+    taf_doc = (
+        fetch_taf_forecast(metar_obs["station_id"], session, timeout)
+        if (include_metar and metar_obs is not None)
+        else None
+    )
+    hourly_visibility_source: str | None = None
+    taf_matched_hours = 0
+    if metar_obs is not None and taf_doc is not None:
+        taf_source_label = (
+            f"NOAA TAF ({metar_obs['station_id']}, {metar_obs['distance_km']:.1f} km)"
+        )
+    else:
+        taf_source_label = None
+
     hourly_forecast: list[dict[str, Any]] = []
     hourly_temps: list[float] = []
 
@@ -463,18 +626,48 @@ def fetch_met_norway_report(
         symbol, h_precip, _interval = _extract_symbol_and_precip(entry_data)
         cond = map_met_symbol_code(symbol)
 
+        hour_epoch = _utc_iso_to_epoch(entry.get("time"))
+        h_vis = match_taf_visibility_m(hour_epoch, taf_doc) if taf_doc is not None else None
+
+        if (
+            h_vis is not None
+            and h_temp is not None
+            and h_dew is not None
+            and h_hum is not None
+            and h_wind is not None
+        ):
+            taf_matched_hours += 1
+            h_fog = calculate_fog_risk(h_temp, h_dew, h_hum, h_wind, h_vis)
+            h_fog_risk = h_fog["risk"]
+            h_fog_score = h_fog["score"]
+            h_fog_complete = h_fog["data_complete"]
+            h_fog_reason = (
+                f"{h_fog['reason']} "
+                f"(Period-based airport forecast proxy: {metar_obs['station_id']} TAF, "
+                f"{metar_obs['distance_km']:.1f} km away.)"
+            )
+            h_vis_source = taf_source_label
+        else:
+            h_vis = None if h_vis is None else h_vis
+            h_fog_risk = "UNAVAILABLE"
+            h_fog_score = None
+            h_fog_complete = False
+            h_fog_reason = _FOG_UNAVAILABLE_HOURLY_REASON
+            h_vis_source = taf_source_label if h_vis is not None else None
+
         hourly_forecast.append({
             "time": _to_ist_iso(entry.get("time")) or entry.get("time"),
             "temperature": h_temp,
             "humidity": h_hum,
             "dew_point": h_dew,
-            "visibility": None,  # METAR is current-only; never copy to future hours
+            "visibility": h_vis,
+            "visibility_source": h_vis_source,
             "wind_speed": h_wind,
             "dew_point_spread": h_spread,
-            "fog_risk": "UNAVAILABLE",
-            "fog_score": None,
-            "fog_reason": _FOG_UNAVAILABLE_HOURLY_REASON,
-            "fog_data_complete": False,
+            "fog_risk": h_fog_risk,
+            "fog_score": h_fog_score,
+            "fog_reason": h_fog_reason,
+            "fog_data_complete": h_fog_complete,
             "weather_code": None,
             "condition_key": cond["condition_key"],
             "condition_label": cond["condition_label"],
@@ -483,6 +676,12 @@ def fetch_met_norway_report(
             "precipitation": h_precip,
             "precipitation_unit": "mm",
         })
+
+    if taf_matched_hours > 0 and metar_obs is not None:
+        hourly_visibility_source = (
+            f"NOAA TAF ({metar_obs['station_id']}, {metar_obs['distance_km']:.1f} km) "
+            "— period-based airport forecast proxy, not city-wide visibility"
+        )
 
     first_entry = selected[0]
     first_data = first_entry.get("data") if isinstance(first_entry.get("data"), dict) else {}
@@ -498,15 +697,18 @@ def fetch_met_norway_report(
     current_hum = current_hour["humidity"]
     current_wind = current_hour["wind_speed"]
 
-    # Fetch real airport visibility from NOAA AviationWeather.gov METAR if available
-    metar_obs = fetch_metar_visibility(location, session, timeout) if include_metar else None
     current_visibility = metar_obs["visibility_m"] if metar_obs is not None else None
     visibility_source = (
         f"NOAA METAR ({metar_obs['station_id']}, {metar_obs['distance_km']:.1f} km)"
         if metar_obs is not None
         else None
     )
-    data_source = DATA_SOURCE_MET_AND_METAR if metar_obs is not None else DATA_SOURCE_MET_ONLY
+    if metar_obs is not None and taf_matched_hours > 0:
+        data_source = DATA_SOURCE_MET_METAR_TAF
+    elif metar_obs is not None:
+        data_source = DATA_SOURCE_MET_AND_METAR
+    else:
+        data_source = DATA_SOURCE_MET_ONLY
     dew_point_status = "forecast" if current_dew is not None else "unavailable"
 
     # Compute current fog risk via existing risk.py ONLY when both visibility and dew point exist
@@ -585,7 +787,38 @@ def fetch_met_norway_report(
         fog_result=fog_result,
         cold_result=cold_result,
     )
-    best_travel_window = find_best_travel_window(hourly_forecast)
+    longest_supported = _longest_contiguous_supported(hourly_forecast)
+    if longest_supported >= MIN_TAF_WINDOW_HOURS and taf_matched_hours > 0 and metar_obs is not None:
+        raw_window = find_best_travel_window(hourly_forecast)
+        if raw_window.get("available"):
+            best_travel_window = {
+                **raw_window,
+                "note": (
+                    f"{raw_window['note']} "
+                    f"Airport-TAF-based estimate using MET Norway hourly forecast + "
+                    f"{metar_obs['station_id']} TAF period visibility proxy "
+                    f"({metar_obs['distance_km']:.1f} km away, {taf_matched_hours}/24 hours covered)."
+                ),
+                "disclaimer": (
+                    f"{raw_window['disclaimer']} Derived from period-based airport TAF forecast "
+                    "visibility (not independent hourly city-wide observations)."
+                ),
+            }
+        else:
+            best_travel_window = raw_window
+    else:
+        unavailable_note = (
+            f"Insufficient contiguous airport TAF visibility coverage "
+            f"(max {longest_supported} consecutive "
+            f"{'hour' if longest_supported == 1 else 'hours'}; minimum {MIN_TAF_WINDOW_HOURS} required) "
+            "to estimate a travel window."
+            if taf_matched_hours > 0
+            else "Hourly TAF visibility forecast unavailable; cannot estimate a travel window."
+        )
+        best_travel_window = {
+            **find_best_travel_window([]),
+            "note": unavailable_note,
+        }
 
     return {
         "city": location["name"],
@@ -618,6 +851,7 @@ def fetch_met_norway_report(
         "best_travel_window": best_travel_window,
         "data_source": data_source,
         "visibility_source": visibility_source,
+        "hourly_visibility_source": hourly_visibility_source,
         "dew_point_status": dew_point_status,
         "timezone": "Asia/Kolkata",
         "weather_code": None,
