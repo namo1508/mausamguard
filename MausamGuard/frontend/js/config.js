@@ -8,7 +8,7 @@
 (function () {
     "use strict";
 
-    const DEFAULT_API_BASE = "http://127.0.0.1:8001";
+    const DEFAULT_API_BASE = "https://mausamguard-api.onrender.com";
     const configuredBase =
         typeof window.MAUSAMGUARD_API_BASE === "string" &&
         window.MAUSAMGUARD_API_BASE.trim()
