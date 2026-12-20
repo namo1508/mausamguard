@@ -6,9 +6,12 @@ handler (aws/lambda_function.py).
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import requests
+
+logger = logging.getLogger(__name__)
 
 try:
     from .conditions import classify_weather_condition
@@ -97,6 +100,19 @@ def _fetch_json(
             "Weather service timed out. Please try again shortly."
         ) from exc
     except requests.RequestException as exc:
+        status = exc.response.status_code if exc.response is not None else None
+        body_preview = (
+            exc.response.text[:200]
+            if exc.response is not None and exc.response.text
+            else ""
+        )
+        logger.warning(
+            "Open-Meteo request failed url=%s error=%s status=%s body=%r",
+            url,
+            type(exc).__name__,
+            status,
+            body_preview,
+        )
         raise UpstreamWeatherError(
             "Weather service temporarily unavailable."
         ) from exc
